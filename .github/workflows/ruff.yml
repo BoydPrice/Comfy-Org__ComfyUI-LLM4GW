@@ -4,45 +4,49 @@ on: [push, pull_request]
 
 jobs:
   ruff:
-    name: Run Ruff
+    name: Repository-Wide Ruff Check
     runs-on: ubuntu-latest
-
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Set up Python
-      uses: actions/setup-python@v2
-      with:
-        python-version: 3.x
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
 
-    - name: Install Ruff
-      run: pip install ruff
+      - name: Install Ruff
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ruff
 
-    - name: Run Ruff
-      run: ruff check .
+      - name: Run Ruff check on entire repository
+        run: ruff check .
 
   pylint:
-    name: Run Pylint
+    name: API Node Code Check
     runs-on: ubuntu-latest
-
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.12'
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
 
-    - name: Install requirements
-      run: |
-        python -m pip install --upgrade pip
-        pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-        pip install -r requirements.txt
+      - name: Install project runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
 
-    - name: Install Pylint
-      run: pip install pylint
+      - name: Install CPU PyTorch, torchvision and torchaudio
+        run: |
+          python -m pip install torch torchvision torchaudio \
+            --index-url https://download.pytorch.org/whl/cpu
 
-    - name: Run Pylint
-      run: pylint comfy_api_nodes
+      - name: Install Pylint
+        run: python -m pip install pylint
+
+      - name: Run Pylint on API node code package
+        run: pylint comfy_api_nodes
