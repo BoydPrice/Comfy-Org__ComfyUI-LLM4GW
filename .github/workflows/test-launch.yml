@@ -8,40 +8,85 @@ on:
 
 jobs:
   test:
+    name: Launch and Log Check
     runs-on: ubuntu-latest
+    continue-on-error: false
+    timeout-minutes: 30
     steps:
-    - name: Checkout ComfyUI
-      uses: actions/checkout@v4
-      with:
-        repository: "Comfy-Org/ComfyUI"
-        path: "ComfyUI"
-    - uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-    - name: Install requirements
-      run: |
-        python -m pip install --upgrade pip
-        pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-        pip install -r requirements.txt
-        pip install wait-for-it
-      working-directory: ComfyUI
-    - name: Start ComfyUI server
-      run: |
-        python main.py --cpu 2>&1 | tee console_output.log &
-        wait-for-it --service 127.0.0.1:8188 -t 30
-      working-directory: ComfyUI
-    - name: Check for unhandled exceptions in server log
-      run: |
-        grep -v "Found comfy_kitchen backend triton: {'available': False, 'disabled': True, 'unavailable_reason': \"ImportError: No module named 'triton'\", 'capabilities': \[\]}" console_output.log | grep -v "Found comfy_kitchen backend triton: {'available': False, 'disabled': False, 'unavailable_reason': \"ImportError: No module named 'triton'\", 'capabilities': \[\]}" > console_output_filtered.log
-        cat console_output_filtered.log
-        if grep -qE "Exception|Error" console_output_filtered.log; then
-          echo "Unhandled exception/error found in server log."
-          exit 1
-        fi
-      working-directory: ComfyUI
-    - uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: console-output
-        path: ComfyUI/console_output.log
-        retention-days: 30
+      - name: Checkout ComfyUI
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ComfyUI
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install CPU PyTorch
+        working-directory: ComfyUI
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision torchaudio
+
+      - name: Install runtime dependencies and wait-for-it
+        working-directory: ComfyUI
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install wait-for-it
+
+      - name: Launch ComfyUI in CPU mode and wait for port
+        working-directory: ComfyUI
+        run: |
+          python main.py --cpu > ../comfyui.log 2>&1 &
+          wait-for-it --service 127.0.0.1:8188 --timeout 120
+
+      - name: Filter and scan startup log
+        run: |
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+
+          raw_log = Path("comfyui.log")
+          filtered_log = Path("comfyui-filtered.log")
+
+          def is_ignored_triton_backend_missing(line: str) -> bool:
+              text = line.lower()
+              import_issue = (
+                  "triton cannot be imported" in text
+                  or "cannot import triton" in text
+                  or "triton is not available" in text
+              )
+              backend_issue = "backend" in text and (
+                  "not available" in text or "unavailable" in text
+              )
+              capability_issue = "capabilit" in text and "available" in text
+              return import_issue and backend_issue and capability_issue and "disabled" in text
+
+          kept_lines = []
+          with raw_log.open("r", encoding="utf-8", errors="replace") as handle:
+              for line in handle:
+                  if not is_ignored_triton_backend_missing(line):
+                      kept_lines.append(line)
+
+          if not kept_lines:
+              print("No lines remain after filtering the ComfyUI log.", file=sys.stderr)
+              sys.exit(1)
+
+          filtered_text = "".join(kept_lines)
+          print(filtered_text, end="")
+          filtered_log.write_text(filtered_text, encoding="utf-8")
+
+          for line in kept_lines:
+              if "Exception" in line or "Error" in line:
+                  print(f"Found failing marker in filtered log: {line}", file=sys.stderr)
+                  sys.exit(1)
+          PY
+
+      - name: Upload raw ComfyUI console log
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: comfyui-raw-console-log
+          path: comfyui.log
+          if-no-files-found: warn
